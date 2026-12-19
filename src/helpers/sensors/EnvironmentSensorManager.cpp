@@ -152,6 +152,21 @@ static Adafruit_MLX90614 MLX90614;
 static Adafruit_VL53L0X VL53L0X;
 #endif
 
+#if ENV_INCLUDE_MAX17048
+#define TELEM_MAX17048_ADDRESS 0x36      // MAX17048 fuel gauge I2C address (fixed)
+#include <Adafruit_MAX1704X.h>
+static Adafruit_MAX17048 MAX17048;
+#endif
+
+#if ENV_INCLUDE_TMP1075
+#ifndef TELEM_TMP1075_ADDRESS
+#define TELEM_TMP1075_ADDRESS 0x48       // TMP1075 temperature sensor I2C address (0x48-0x4F via A0..A2)
+#endif
+// No Arduino library exists: driven by hand (see init_tmp1075).
+static TwoWire* tmp1075_wire = nullptr;
+static uint8_t  tmp1075_addr = 0;
+#endif
+
 #if ENV_INCLUDE_RAK12035
 #ifndef TELEM_RAK12035_ADDRESS
 #define TELEM_RAK12035_ADDRESS 0x20      // RAK12035 Soil Moisture sensor I2C address
@@ -398,6 +413,45 @@ static void query_bmp085(uint8_t ch, uint8_t, CayenneLPP& lpp) {
 }
 #endif
 
+#if ENV_INCLUDE_MAX17048
+static uint8_t init_max17048(TwoWire* wire, uint8_t) {
+  return MAX17048.begin(wire) ? 1 : 0;
+}
+static void query_max17048(uint8_t ch, uint8_t, CayenneLPP& lpp) {
+  float v = MAX17048.cellVoltage();
+  float pct = MAX17048.cellPercent();
+  if (isnan(v)) return;  // read failed
+  lpp.addVoltage(ch, v);
+  lpp.addPercentage(ch, constrain(pct, 0.0f, 100.0f));  // gauge can report >100% when full
+  float crate = MAX17048.chargeRate();  // %/hour, negative while discharging
+  if (!isnan(crate)) lpp.addAnalogInput(ch, constrain(crate, -327.0f, 327.0f));  // LPP analog range is +-327.67
+}
+#endif
+
+#if ENV_INCLUDE_TMP1075
+static bool tmp1075_read16(uint8_t reg, uint16_t& out) {
+  tmp1075_wire->beginTransmission(tmp1075_addr);
+  tmp1075_wire->write(reg);
+  if (tmp1075_wire->endTransmission(false) != 0) return false;
+  if (tmp1075_wire->requestFrom(tmp1075_addr, (uint8_t)2) != 2) return false;
+  out = (uint16_t)tmp1075_wire->read() << 8;
+  out |= tmp1075_wire->read();
+  return true;
+}
+static uint8_t init_tmp1075(TwoWire* wire, uint8_t addr) {
+  tmp1075_wire = wire;
+  tmp1075_addr = addr;
+  // Register 0x0F is the device ID (0x7500): tells it apart from other chips sharing 0x48-0x4F.
+  uint16_t id;
+  return (tmp1075_read16(0x0F, id) && id == 0x7500) ? 1 : 0;  // continuous conversion by default
+}
+static void query_tmp1075(uint8_t ch, uint8_t, CayenneLPP& lpp) {
+  uint16_t raw;
+  if (!tmp1075_read16(0x00, raw)) return;
+  lpp.addTemperature(ch, (int16_t)raw / 256.0f);  // 12-bit signed, left-justified: 1/16 °C per LSB
+}
+#endif
+
 #if ENV_INCLUDE_RAK12035
 static uint8_t init_rak12035(TwoWire* wire, uint8_t addr) {
   // RAK12035 requires setup() before begin().
@@ -559,6 +613,12 @@ static const SensorDef SENSOR_TABLE[] = {
 #endif
 #ifdef ENV_INCLUDE_BMP085
   { 0x77,                  "BMP085",       init_bmp085,   query_bmp085   },
+#endif
+#if ENV_INCLUDE_MAX17048
+  { TELEM_MAX17048_ADDRESS,"MAX17048",     init_max17048, query_max17048 },
+#endif
+#if ENV_INCLUDE_TMP1075
+  { TELEM_TMP1075_ADDRESS, "TMP1075",      init_tmp1075,  query_tmp1075  },
 #endif
 #if ENV_INCLUDE_RAK12035
   { TELEM_RAK12035_ADDRESS,"RAK12035",     init_rak12035, query_rak12035 },
