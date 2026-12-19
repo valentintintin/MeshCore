@@ -40,21 +40,7 @@ public:
   void onAfterTransmit() override { digitalWrite(P_LORA_TX_LED, LOW); }
 #endif
 
-  uint16_t getBattMilliVolts() override {
-#if defined(PIN_VBAT_READ) && defined(ADC_MULTIPLIER)
-    analogReadResolution(12);
-
-    uint32_t raw = 0;
-    for (int i = 0; i < BATTERY_SAMPLES; i++) {
-      raw += analogRead(PIN_VBAT_READ);
-    }
-    raw = raw / BATTERY_SAMPLES;
-
-    return (ADC_MULTIPLIER * raw) / 4096;
-#else
-    return 0;
-#endif
-  }
+  uint16_t getBattMilliVolts() override;
 
   const char *getManufacturerName() const override { return "Waveshare RP2040-LoRa"; }
 
